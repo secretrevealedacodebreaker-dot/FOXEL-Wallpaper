@@ -1,6 +1,5 @@
 
 name: Build FOXEL Android APK
-
 on:
   workflow_dispatch:
   push:
@@ -12,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Build FOXEL Android APK
+    name: Build FOXEL APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -20,64 +19,81 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract source ZIP
+      - name: Locate and extract source ZIP
+        id: source
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP="FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip"
+          ZIP="FOXEL_Wallpaper_GitHub_Ready.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "::error::Source ZIP not found in repository root"
+            echo "::error::FOXEL source ZIP not found in repository root."
             exit 1
           fi
 
           mkdir -p "$RUNNER_TEMP/foxel-source"
 
-          python3 -c '
-          import zipfile, pathlib, sys
-          z = zipfile.ZipFile(sys.argv[1])
-          root = pathlib.Path(sys.argv[2]).resolve()
-          for item in z.infolist():
-              target = (root / item.filename).resolve()
-              if target != root and root not in target.parents:
-                  raise SystemExit("Unsafe ZIP path: " + item.filename)
-          z.extractall(root)
-          ' "$ZIP" "$RUNNER_TEMP/foxel-source"
+          python3 - "$ZIP" "$RUNNER_TEMP/foxel-source" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
 
-          PROJECT="$RUNNER_TEMP/foxel-source/FOXEL_Android_Project"
+          archive = Path(sys.argv[1])
+          destination = Path(sys.argv[2]).resolve()
 
-          if [ ! -f "$PROJECT/settings.gradle" ]; then
-            echo "::error::Android project not found"
-            exit 1
-          fi
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  target = (destination / item.filename).resolve()
+                  if target != destination and destination not in target.parents:
+                      raise SystemExit(f"Unsafe ZIP path: {item.filename}")
+              z.extractall(destination)
 
-          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          project = destination / "FOXEL_Android_Project"
 
-      - name: Set up Java 17
+          if not (project / "settings.gradle").is_file():
+              raise SystemExit("settings.gradle missing")
+
+          if not (project / "app/build.gradle").is_file():
+              raise SystemExit("app/build.gradle missing")
+
+          print("FOXEL project verified.")
+          PY
+
+          echo "project_dir=$RUNNER_TEMP/foxel-source/FOXEL_Android_Project" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Build Android APK
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Install Android SDK 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Generate Gradle Wrapper
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: |
-          gradle --no-daemon clean assembleDebug
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: ./gradlew --no-daemon clean assembleDebug
 
       - name: Verify APK
         run: |
-          test -s "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          APK="${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          echo "APK build verified successfully."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FOXEL-Wallpaper-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: FOXEL-Wallpaper-debug-apk
+          path: ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
