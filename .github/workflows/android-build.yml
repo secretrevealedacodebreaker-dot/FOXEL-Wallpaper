@@ -1,6 +1,6 @@
 name: FOXEL Android Project Builder
 
-'on':
+on:
 workflow_dispatch:
 push:
 branches:
@@ -11,88 +11,63 @@ contents: read
 
 jobs:
 build:
-name: Build and Package FOXEL
+name: Build FOXEL and Create ZIP
 runs-on: ubuntu-latest
 timeout-minutes: 45
 
 steps:
-  # STEP 1: Download repository files
   - name: Checkout Repository
     uses: actions/checkout@v4
 
-  # STEP 2: Find the source ZIP
-  - name: Find FOXEL Source ZIP
-    id: findzip
-    shell: bash
+  - name: Check Exact FOXEL ZIP
     run: |
-      ZIP=$(find . -maxdepth 1 -type f \
-        -iname 'FOXEL*.zip' \
-        ! -iname 'FOXEL-Source-*.zip' \
-        -print -quit)
+      ZIP="FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip"
 
-      if [ -z "$ZIP" ]; then
-        echo "ERROR: FOXEL source ZIP not found."
-        echo "Upload a ZIP beginning with FOXEL to repository root."
+      if [ ! -s "$ZIP" ]; then
+        echo "ERROR: Required FOXEL ZIP file not found."
         exit 1
       fi
 
-      echo "Source ZIP found: $ZIP"
-      echo "zip_path=$ZIP" >> "$GITHUB_OUTPUT"
+      echo "Correct FOXEL ZIP found."
 
-  # STEP 3: Extract ZIP
-  - name: Extract FOXEL Source
-    shell: bash
+  - name: Extract FOXEL ZIP
     run: |
       mkdir -p extracted
-      unzip -q "${{ steps.findzip.outputs.zip_path }}" -d extracted
+
+      unzip -q \
+        FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip \
+        -d extracted
 
       PROJECT="extracted/FOXEL_Android_Project"
 
-      if [ ! -f "$PROJECT/settings.gradle" ]; then
-        echo "ERROR: settings.gradle not found."
-        exit 1
-      fi
+      test -f "$PROJECT/settings.gradle"
+      test -f "$PROJECT/build.gradle"
+      test -f "$PROJECT/app/build.gradle"
+      test -f "$PROJECT/app/src/main/AndroidManifest.xml"
 
-      if [ ! -f "$PROJECT/app/build.gradle" ]; then
-        echo "ERROR: app/build.gradle not found."
-        exit 1
-      fi
+      echo "FOXEL project verified."
 
-      if [ ! -f "$PROJECT/app/src/main/AndroidManifest.xml" ]; then
-        echo "ERROR: AndroidManifest.xml not found."
-        exit 1
-      fi
-
-      echo "FOXEL Android project verified."
-
-  # STEP 4: Install Java
-  - name: Setup Java JDK 17
+  - name: Setup JDK 17
     uses: actions/setup-java@v4
     with:
       distribution: temurin
       java-version: '17'
 
-  # STEP 5: Setup Android SDK
   - name: Setup Android SDK
     uses: android-actions/setup-android@v3
 
-  # STEP 6: Install required Android SDK
   - name: Install Android SDK 35
-    shell: bash
     run: |
       sdkmanager "platforms;android-35" "build-tools;35.0.0"
       yes | sdkmanager --licenses || true
 
-  # STEP 7: Install Gradle
   - name: Setup Gradle 8.7
     uses: gradle/actions/setup-gradle@v4
     with:
       gradle-version: '8.7'
 
-  # STEP 8: Generate Gradle Wrapper
   - name: Generate Gradle Wrapper
     working-directory: extracted/FOXEL_Android_Project
-    shell: bash
     run: |
       gradle wrapper \
         --gradle-version 8.7 \
@@ -104,24 +79,18 @@ steps:
       test -s gradle/wrapper/gradle-wrapper.jar
       test -s gradle/wrapper/gradle-wrapper.properties
 
-      echo "Gradle Wrapper generated successfully."
-
-  # STEP 9: Build FOXEL project
-  - name: Validate FOXEL Android Build
+  - name: Build FOXEL
     working-directory: extracted/FOXEL_Android_Project
-    shell: bash
     run: |
       ./gradlew --no-daemon --stacktrace clean assembleDebug
 
       test -s app/build/outputs/apk/debug/app-debug.apk
 
-      echo "FOXEL Android build completed."
+      echo "FOXEL build successful."
 
-  # STEP 10: Package the FOXEL project as ZIP
-  - name: Create FOXEL Source ZIP
-    shell: bash
+  - name: Create Final FOXEL ZIP
     run: |
-      VERSION="FOXEL-Source-${GITHUB_RUN_NUMBER}"
+      VERSION="FOXEL-Project-${GITHUB_RUN_NUMBER}"
 
       cd extracted
 
@@ -133,13 +102,10 @@ steps:
 
       echo "OUTPUT_ZIP=${VERSION}.zip" >> "$GITHUB_ENV"
 
-      echo "FOXEL ZIP created successfully."
-
-  # STEP 11: Upload final ZIP
   - name: Upload Final FOXEL ZIP
     uses: actions/upload-artifact@v4
     with:
-      name: FOXEL-Source-${{ github.run_number }}
+      name: FOXEL-Project-${{ github.run_number }}
       path: ${{ env.OUTPUT_ZIP }}
       if-no-files-found: error
       retention-days: 30
