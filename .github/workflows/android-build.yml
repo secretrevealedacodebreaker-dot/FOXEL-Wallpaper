@@ -1,60 +1,101 @@
 name: FOXEL Android APK Build
 
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+workflow_dispatch:
+push:
+branches:
+- main
 
 permissions:
-  contents: read
+contents: read
 
 jobs:
-  build:
-    name: Extract ZIP and Build FOXEL
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+build:
+name: Build FOXEL APK
+runs-on: ubuntu-latest
+timeout-minutes: 45
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+steps:
+  - name: Checkout Repository
+    uses: actions/checkout@v4
 
-      - name: Check ZIP File
-        run: |
-          test -f FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip
+  - name: Check Source ZIP
+    run: |
+      ZIP="FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip"
+      test -s "$ZIP"
+      echo "FOXEL source ZIP found."
 
-      - name: Extract Android Project ZIP
-        run: |
-          mkdir -p extracted
-          unzip -q FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip -d extracted
-          test -f extracted/FOXEL_Android_Project/settings.gradle
-          test -f extracted/FOXEL_Android_Project/app/build.gradle
+  - name: Extract FOXEL Project
+    run: |
+      mkdir -p extracted
+      unzip -q FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip -d extracted
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      PROJECT="extracted/FOXEL_Android_Project"
 
-      - name: Build FOXEL Debug APK
-        uses: gradle/gradle-build-action@v3
-        with:
-          gradle-version: '8.7'
-          arguments: >-
-            --no-daemon
-            --stacktrace
-            -p extracted/FOXEL_Android_Project
-            clean
-            assembleDebug
+      test -f "$PROJECT/settings.gradle"
+      test -f "$PROJECT/build.gradle"
+      test -f "$PROJECT/app/build.gradle"
+      test -f "$PROJECT/app/src/main/AndroidManifest.xml"
 
-      - name: Verify APK
-        run: |
-          test -s extracted/FOXEL_Android_Project/app/build/outputs/apk/debug/app-debug.apk
+      echo "FOXEL project verified."
 
-      - name: Upload FOXEL APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: FOXEL-Wallpaper-APK
-          path: extracted/FOXEL_Android_Project/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+  - name: Setup JDK 17
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
+
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v3
+
+  - name: Install Android SDK
+    run: |
+      sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      yes | sdkmanager --licenses || true
+
+  - name: Setup Gradle 8.7
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.7'
+
+  - name: Generate Gradle Wrapper
+    working-directory: extracted/FOXEL_Android_Project
+    run: |
+      gradle wrapper --gradle-version 8.7 --distribution-type bin
+      chmod +x gradlew
+
+      test -s gradlew
+      test -s gradle/wrapper/gradle-wrapper.jar
+      test -s gradle/wrapper/gradle-wrapper.properties
+
+  - name: Build FOXEL APK
+    working-directory: extracted/FOXEL_Android_Project
+    run: |
+      ./gradlew --no-daemon --stacktrace clean assembleDebug
+
+  - name: Verify and Rename APK
+    working-directory: extracted/FOXEL_Android_Project
+    run: |
+      APK="app/build/outputs/apk/debug/app-debug.apk"
+
+      test -s "$APK"
+      unzip -t "$APK"
+
+      "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > apk-info.txt
+      grep "package:" apk-info.txt
+
+      mkdir -p final-apk
+
+      NEW_NAME="FOXEL-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}.apk"
+      cp "$APK" "final-apk/$NEW_NAME"
+
+      echo "APK_NAME=$NEW_NAME" >> "$GITHUB_ENV"
+      echo "FOXEL APK verified: $NEW_NAME"
+
+  - name: Upload Final FOXEL APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: FOXEL-${{ github.run_number }}-${{ github.sha }}
+      path: extracted/FOXEL_Android_Project/final-apk/${{ env.APK_NAME }}
+      if-no-files-found: error
+      retention-days: 30
