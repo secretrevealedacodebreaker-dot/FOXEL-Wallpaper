@@ -1,111 +1,83 @@
-name: FOXEL Android Project Builder
+
+name: Build FOXEL Android APK
 
 on:
-workflow_dispatch:
-push:
-branches:
-- main
+  workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
-contents: read
+  contents: read
 
 jobs:
-build:
-name: Build FOXEL and Create ZIP
-runs-on: ubuntu-latest
-timeout-minutes: 45
+  build:
+    name: Build FOXEL Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
 
-steps:
-  - name: Checkout Repository
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Check Exact FOXEL ZIP
-    run: |
-      ZIP="FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip"
+      - name: Extract source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      if [ ! -s "$ZIP" ]; then
-        echo "ERROR: Required FOXEL ZIP file not found."
-        exit 1
-      fi
+          ZIP="FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip"
 
-      echo "Correct FOXEL ZIP found."
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::Source ZIP not found in repository root"
+            exit 1
+          fi
 
-  - name: Extract FOXEL ZIP
-    run: |
-      mkdir -p extracted
+          mkdir -p "$RUNNER_TEMP/foxel-source"
 
-      unzip -q \
-        FOXEL_Wallpaper_PolyHaven_Integrated_Source.zip \
-        -d extracted
+          python3 -c '
+          import zipfile, pathlib, sys
+          z = zipfile.ZipFile(sys.argv[1])
+          root = pathlib.Path(sys.argv[2]).resolve()
+          for item in z.infolist():
+              target = (root / item.filename).resolve()
+              if target != root and root not in target.parents:
+                  raise SystemExit("Unsafe ZIP path: " + item.filename)
+          z.extractall(root)
+          ' "$ZIP" "$RUNNER_TEMP/foxel-source"
 
-      PROJECT="extracted/FOXEL_Android_Project"
+          PROJECT="$RUNNER_TEMP/foxel-source/FOXEL_Android_Project"
 
-      test -f "$PROJECT/settings.gradle"
-      test -f "$PROJECT/build.gradle"
-      test -f "$PROJECT/app/build.gradle"
-      test -f "$PROJECT/app/src/main/AndroidManifest.xml"
+          if [ ! -f "$PROJECT/settings.gradle" ]; then
+            echo "::error::Android project not found"
+            exit 1
+          fi
 
-      echo "FOXEL project verified."
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
 
-  - name: Setup JDK 17
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Setup Android SDK
-    uses: android-actions/setup-android@v3
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-  - name: Install Android SDK 35
-    run: |
-      sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      yes | sdkmanager --licenses || true
+      - name: Build Android APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          gradle --no-daemon clean assembleDebug
 
-  - name: Setup Gradle 8.7
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.7'
+      - name: Verify APK
+        run: |
+          test -s "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
-  - name: Generate Gradle Wrapper
-    working-directory: extracted/FOXEL_Android_Project
-    run: |
-      gradle wrapper \
-        --gradle-version 8.7 \
-        --distribution-type bin
-
-      chmod +x gradlew
-
-      test -s gradlew
-      test -s gradle/wrapper/gradle-wrapper.jar
-      test -s gradle/wrapper/gradle-wrapper.properties
-
-  - name: Build FOXEL
-    working-directory: extracted/FOXEL_Android_Project
-    run: |
-      ./gradlew --no-daemon --stacktrace clean assembleDebug
-
-      test -s app/build/outputs/apk/debug/app-debug.apk
-
-      echo "FOXEL build successful."
-
-  - name: Create Final FOXEL ZIP
-    run: |
-      VERSION="FOXEL-Project-${GITHUB_RUN_NUMBER}"
-
-      cd extracted
-
-      zip -qr "../${VERSION}.zip" FOXEL_Android_Project
-
-      cd ..
-
-      test -s "${VERSION}.zip"
-
-      echo "OUTPUT_ZIP=${VERSION}.zip" >> "$GITHUB_ENV"
-
-  - name: Upload Final FOXEL ZIP
-    uses: actions/upload-artifact@v4
-    with:
-      name: FOXEL-Project-${{ github.run_number }}
-      path: ${{ env.OUTPUT_ZIP }}
-      if-no-files-found: error
-      retention-days: 30
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FOXEL-Wallpaper-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
