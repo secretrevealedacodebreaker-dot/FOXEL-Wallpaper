@@ -1,13 +1,10 @@
 
-name: FOXEL Android APK Build
+name: FOXEL Wallpaper APK Build
 
 on:
   push:
     branches:
       - main
-      - master
-    paths:
-      - '**'
   workflow_dispatch:
 
 permissions:
@@ -15,84 +12,35 @@ permissions:
 
 jobs:
   build:
-    name: Build FOXEL APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Extract FOXEL ZIP
+        run: |
+          mkdir -p project
+          unzip -q "FOXEL_Wallpaper_Full_Quality_v1.3.zip" -d project
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Find and extract FOXEL ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          ZIP_FILE="FOXEL_Wallpaper_GitHub_Ready_v1.2.zip"
-
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: FOXEL ZIP file not found!"
-            echo "Upload the ZIP to the repository root."
-            exit 1
-          fi
-
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-
-          echo "ZIP extracted successfully."
-          find extracted -maxdepth 4 \
-            \( -name settings.gradle -o -name settings.gradle.kts \)
-
-      - name: Locate Android project
-        id: project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          SETTINGS=$(find extracted -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            | head -n 1)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Android settings.gradle not found."
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$SETTINGS")"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-          echo "Android project: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
-
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
 
-      - name: Build Debug APK
-        working-directory: ${{ steps.project.outputs.dir }}
-        shell: bash
+      - name: Build APK
+        working-directory: project
         run: |
-          set -euo pipefail
-
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew clean assembleDebug --no-daemon
-          else
-            gradle clean assembleDebug --no-daemon
-          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FOXEL-Wallpaper-APK
-          path: |
-            extracted/**/app/build/outputs/apk/debug/*.apk
+          name: FOXEL-Full-Quality-APK
+          path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
-
