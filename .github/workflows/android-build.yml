@@ -1,5 +1,5 @@
 
-name: Build FOXEL Android APK
+name: FOXEL Android APK Build
 
 on:
   workflow_dispatch:
@@ -12,15 +12,15 @@ permissions:
 
 jobs:
   build:
-    name: Build FOXEL APK
+    name: Build FOXEL from Single ZIP
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify and extract FOXEL ZIP
+      - name: Verify Single ZIP
         id: source
         shell: bash
         run: |
@@ -28,110 +28,100 @@ jobs:
 
           ZIP="FOXEL_Wallpaper_GitHub_Ready.zip"
 
-          test -f "$ZIP" || {
-            echo "::error::FOXEL ZIP not found"
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::Required FOXEL ZIP not found."
             exit 1
-          }
+          fi
 
-          mkdir -p "$RUNNER_TEMP/foxel-source"
+          COUNT=$(find . -maxdepth 1 -type f -name 'FOXEL_Wallpaper_GitHub_Ready*.zip' | wc -l)
 
-          python3 - "$ZIP" "$RUNNER_TEMP/foxel-source" <<'PY'
-          import sys
+          if [ "$COUNT" -ne 1 ]; then
+            echo "::error::Exactly one FOXEL ZIP must exist."
+            exit 1
+          fi
+
+          echo "ZIP verified: $ZIP"
+
+      - name: Extract FOXEL ZIP
+        id: project
+        run: |
+          python3 - <<'PY'
           import zipfile
           from pathlib import Path
 
-          archive = Path(sys.argv[1])
-          destination = Path(sys.argv[2]).resolve()
+          archive = Path("FOXEL_Wallpaper_GitHub_Ready.zip")
+          destination = Path("/tmp/foxel-source").resolve()
+
+          destination.mkdir(parents=True, exist_ok=True)
 
           with zipfile.ZipFile(archive) as z:
-              bad = z.testzip()
-              if bad:
-                  raise SystemExit(f"Corrupt ZIP entry: {bad}")
+              if z.testzip():
+                  raise SystemExit("ZIP integrity failed")
 
               for item in z.infolist():
                   target = (destination / item.filename).resolve()
                   if target != destination and destination not in target.parents:
-                      raise SystemExit(f"Unsafe ZIP path: {item.filename}")
+                      raise SystemExit("Unsafe ZIP path")
 
               z.extractall(destination)
 
           project = destination / "FOXEL_Android_Project"
 
-          assert (project / "settings.gradle").is_file()
-          assert (project / "app/build.gradle").is_file()
+          if not (project / "settings.gradle").exists():
+              raise SystemExit("Missing settings.gradle")
 
-          print("FOXEL source verified.")
+          if not (project / "app/build.gradle").exists():
+              raise SystemExit("Missing app/build.gradle")
+
+          with open(
+              __import__("os").environ["GITHUB_OUTPUT"], "a"
+          ) as output:
+              output.write(f"project_dir={project}\n")
           PY
 
-          echo "project_dir=$RUNNER_TEMP/foxel-source/FOXEL_Android_Project" >> "$GITHUB_OUTPUT"
-
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-
-          if [ -z "$SDK" ] || [ ! -d "$SDK/cmdline-tools" ]; then
-            echo "::error::Android SDK command-line tools not found"
-            exit 1
-          fi
-
-          SDKMANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found"
-            exit 1
-          fi
-
-          echo "Using SDK: $SDK"
-          echo "Using sdkmanager: $SDKMANAGER"
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
-
-          "$SDKMANAGER" --sdk_root="$SDK" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
+      - name: Install Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)
+
+          test -n "$SDKMANAGER"
+
+          "$SDKMANAGER" --sdk_root="$SDK" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
+
       - name: Generate Gradle Wrapper
-        working-directory: ${{ steps.source.outputs.project_dir }}
+        working-directory: ${{ steps.project.outputs.project_dir }}
         run: |
           gradle wrapper --gradle-version 8.7
           chmod +x gradlew
 
-      - name: Build FOXEL APK
-        working-directory: ${{ steps.source.outputs.project_dir }}
+      - name: Build APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
         run: |
           ./gradlew --no-daemon clean assembleDebug
 
       - name: Verify APK
         run: |
-          APK="${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "::error::APK was not generated"
-            exit 1
-          fi
-
-          echo "FOXEL APK successfully generated."
+          test -s "${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
 
       - name: Upload FOXEL APK
         uses: actions/upload-artifact@v4
         with:
-          name: FOXEL-Wallpaper-debug-apk
-          path: ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          name: FOXEL-Wallpaper-APK
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-
